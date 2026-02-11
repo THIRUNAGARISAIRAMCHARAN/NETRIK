@@ -21,6 +21,8 @@ import numpy as np
 
 import config as cfg
 from tracking.tracker import VehicleTracker
+from detection.plate_detector import PlateDetector
+
 from analytics import (
     QueueAnalyzer,
     RashDrivingAnalyzer,
@@ -128,6 +130,14 @@ def run_pipeline(
     signal_logic = SignalLogic(stop_line_y=stop_y)
     queue_analyzer = QueueAnalyzer(roi_normalized=roi)
     rash_analyzer = RashDrivingAnalyzer()
+    
+    # Initialize Plate Detector
+    plate_detector = None
+    if getattr(cfg, "ENABLE_OCR", False):
+        try:
+            plate_detector = PlateDetector()
+        except Exception as e:
+            print(f"Failed to init PlateDetector: {e}")
 
     # Class id -> name for overlay (use tracker's detector)
     class_names = {
@@ -166,6 +176,12 @@ def run_pipeline(
     # Speed violation records (one per track, first frame); red_light and rash added after loop
     speed_violation_records: List[Dict[str, Any]] = []
     recorded_speed_violation_ids: set[int] = set()
+
+    # Vehicle Plate Registry: {track_id: plate_text}
+    vehicle_plates: Dict[int, str] = {}
+    # Frame of last OCR attempt for each track: {track_id: frame_idx}
+    last_ocr_frame: Dict[int, int] = {}
+
 
     with VideoProcessor(video_path, process_fps=process_fps, max_frames=max_frames) as vp:
         for frame_idx, frame in vp.iter_frames():
@@ -215,6 +231,48 @@ def run_pipeline(
                 frame_idx,
             )
 
+            # -------------------------------------------------------------------------
+            # License Plate Detection (OCR)
+            # -------------------------------------------------------------------------
+            if plate_detector is not None:
+                # Iterate over current tracks
+                for i in range(len(tracks)):
+                    tid = int(tracks[i, 6])
+                    if tid < 0:
+                        continue
+                    
+                    # Check cooldown / interval
+                    last_f = last_ocr_frame.get(tid, -9999)
+                    if (frame_idx - last_f) < getattr(cfg, "OCR_INTERVAL_FRAMES", 30):
+                        continue
+                    
+                    # Check vehicle size constraints (height)
+                    x1, y1, x2, y2 = int(tracks[i, 0]), int(tracks[i, 1]), int(tracks[i, 2]), int(tracks[i, 3])
+                    h_box = y2 - y1
+                    if h_box < getattr(cfg, "OCR_MIN_VEHICLE_HEIGHT", 40):
+                        continue
+                    
+                    # Ensure crop is within frame bounds
+                    h_img, w_img = frame.shape[:2]
+                    x1, y1 = max(0, x1), max(0, y1)
+                    x2, y2 = min(w_img, x2), min(h_img, y2)
+                    
+                    if x2 > x1 and y2 > y1:
+                        vehicle_crop = frame[y1:y2, x1:x2]
+                        # Run OCR
+                        # Note: This is blocking and may slow down processing!
+                        res = plate_detector.detect(vehicle_crop)
+                        last_ocr_frame[tid] = frame_idx
+                        
+                        if res:
+                            text, conf = res
+                            # Update if new or better confidence? 
+                            # For now, just overwrite or keep first valid?
+                            # Strategy: Keep longest or overwrite.
+                            # Just overwrite for demo simplicity.
+                            vehicle_plates[tid] = text
+
+
             red_ids = {e.track_id for e in signal_logic.violations}
             rash_ids = {e.track_id for e in rash_analyzer.events}
             speed_violation_ids = get_overspeed_ids(
@@ -247,6 +305,7 @@ def run_pipeline(
                 red_light_violation_ids=red_ids,
                 rash_driving_ids=rash_ids,
                 speed_violation_ids=speed_violation_ids,
+                vehicle_plates=vehicle_plates,
             )
 
             if out_video is not None:
@@ -344,10 +403,21 @@ def run_pipeline(
             with open(viol_csv_path, "w", newline="") as f:
                 writer = csv.DictWriter(
                     f,
-                    fieldnames=["vehicle_id", "violation_types", "descriptions"],
+                    fieldnames=["vehicle_id", "violation_types", "descriptions", "plate_number"],
                 )
                 writer.writeheader()
-                writer.writerows(violation_records)
+                # writer.writerows(violation_records) # Need to restructure to include plate
+                
+                # Merge plate info into violation records or write separate list
+                # Re-building rows to include plate
+                final_rows = []
+                for rec in violation_records:
+                    rec_with_plate = rec.copy()
+                    rec_with_plate["plate_number"] = vehicle_plates.get(rec["vehicle_id"], "")
+                    final_rows.append(rec_with_plate)
+                
+                writer.writerows(final_rows)
+
 
     return {
         "summary": summary,

@@ -142,3 +142,21 @@ COLOR_YELLOW = (0, 255, 255)
 COLOR_WHITE = (255, 255, 255)
 COLOR_QUEUE = (255, 165, 0)   # Orange
 COLOR_STOP_LINE = (0, 0, 255) # Red
+
+# -----------------------------------------------------------------------------
+# LICENSE PLATE RECOGNITION (OCR)
+# -----------------------------------------------------------------------------
+# Enable/Disable OCR (computationally expensive)
+ENABLE_OCR = True
+# OCR Backend: currently only 'easyocr' supported
+OCR_BACKEND = "easyocr"
+# OCR Confidence Threshold (0-1)
+OCR_CONFIDENCE_THRESHOLD = 0.3
+# How often to run OCR on a tracked vehicle?
+# Run every Nth frame OR only when vehicle is large/center?
+# Strategy: Run periodically to update plate.
+OCR_INTERVAL_FRAMES = 15
+# Only look for plates if vehicle height > this (pixels)
+# Too small vehicles won't have readable plates. 
+OCR_MIN_VEHICLE_HEIGHT = 60
+

@@ -30,6 +30,7 @@ def draw_frame_overlay(
     red_light_violation_ids: Optional[set] = None,
     rash_driving_ids: Optional[set] = None,
     speed_violation_ids: Optional[set] = None,
+    vehicle_plates: Optional[Dict[int, str]] = None,
 ) -> np.ndarray:
     """
     tracks: (N, 7) [x1,y1,x2,y2, conf, class_id, track_id].
@@ -39,10 +40,11 @@ def draw_frame_overlay(
     red_light_violation_ids = red_light_violation_ids or set()
     rash_driving_ids = rash_driving_ids or set()
     speed_violation_ids = speed_violation_ids or set()
+    vehicle_plates = vehicle_plates or {}
     if detector_class_names is None:
         detector_class_names = {}
 
-    # Queue ROI
+    # Queue ROI (Top-left info)
     if queue_roi is not None:
         x1, y1, x2, y2 = queue_roi
         cv2.rectangle(out, (x1, y1), (x2, y2), cfg.COLOR_QUEUE, 2)
@@ -94,22 +96,39 @@ def draw_frame_overlay(
         cls_id = int(tracks[i, 5])
         tid = int(tracks[i, 6])
         label = detector_class_names.get(cls_id, "vehicle")
+        
+        # Base Label
         box_label = f"{label} #{tid}" if tid >= 0 else label
+        
+        # Color & Violation logic
+        color = cfg.COLOR_GREEN
         if tid in red_light_violation_ids:
             color = cfg.COLOR_RED
             box_label += " [RED-LIGHT]"
         elif tid in speed_violation_ids:
-            color = (0, 165, 255)  # Orange for overspeed
+            color = (0, 165, 255)  # Orange
             box_label += " [SPEED]"
         elif tid in rash_driving_ids:
             color = cfg.COLOR_YELLOW
             box_label += " [RASH]"
-        else:
-            color = cfg.COLOR_GREEN
+        
         cv2.rectangle(out, (x1, y1), (x2, y2), color, cfg.BOX_THICKNESS)
+        
+        # Draw vehicle label above box
         cv2.putText(
             out, f"{box_label} {conf:.1f}", (x1, y1 - 6),
             cv2.FONT_HERSHEY_SIMPLEX, cfg.FONT_SCALE, color, cfg.FONT_THICKNESS,
         )
+
+        # Draw Plate Number below box if available
+        if tid in vehicle_plates:
+            plate_text = vehicle_plates[tid]
+            # Draw a filled background for plate text for visibility
+            (tw, th), _ = cv2.getTextSize(plate_text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+            cv2.rectangle(out, (x1, y2 + 2), (x1 + tw + 4, y2 + th + 6), (0, 0, 0), -1)
+            cv2.putText(
+                out, plate_text, (x1 + 2, y2 + th + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2
+            )
 
     return out
